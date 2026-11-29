@@ -1121,3 +1121,16 @@ h1.title, .zoneTitle, .kpiLabel { text-wrap: balance; }
   .tileCard, .tileCard .chev, .link, .errAction { transition: none; }
   .tileCard:has(.cardHit:active) { transform: none; }
 }
+
+/* Sessions card: two large live counts, evenly spaced. */
+.sessStats { display: flex; flex-direction: column; flex: 1; justify-content: space-evenly; margin: 0; padding: 0; list-style: none; }
+.sessStats li { display: flex; flex-direction: column; gap: 6px; }
+.sessStats li + li { padding-top: 14px; border-top: 1px solid var(--line); }
+.sessStats b { font-size: 32px; line-height: 1; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.sessLabel { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+.sessLabel i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+
+/* Summary card titles: small muted line icon, name in the primary text colour. */
+.rowNow .kpiHead { gap: 8px; }
+.kpiIcon { flex: none; color: var(--muted); }
+.rowNow .kpiLabel { color: var(--text); font-weight: 600; }

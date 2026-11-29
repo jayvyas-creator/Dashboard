@@ -8,6 +8,7 @@ import {
   Activity,
   BatteryCharging,
   Building2,
+  Cable,
   ChevronDown,
   ChevronRight,
   Car,
@@ -163,7 +164,7 @@ function Chart({ metric, range }: { metric: Metric; range: RangeView }) {
                     </span>
                   </div>
                 </div>
-                <span className={styles.barLabel}>{(range.dense && n > 24 && idx % 2 === 1 && p.label.length < 4) || (range.unit === 'week' && n > 8 && idx % 2 === 1) ? '' : p.label}</span>
+                <span className={styles.barLabel}>{(range.dense && n > 24 && p.label.length < 4 && (idx % 2 === 1 || (series[idx - 1]?.label.length ?? 0) >= 4 || (series[idx + 1]?.label.length ?? 0) >= 4)) || (range.unit === 'week' && n > 8 && idx % 2 === 1) ? '' : p.label}</span>
               </div>
             )
           })}
@@ -537,6 +538,7 @@ export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPe
                 <button type="button" className={styles.cardHit} aria-label="Open charging stations details" aria-haspopup="dialog" onClick={() => setDetail('stations')} />
                 <span className={styles.cardHead}>
                   <span className={styles.kpiHead}>
+                    <Plug className={styles.kpiIcon} size={16} strokeWidth={1.75} aria-hidden="true" />
                     <h3 className={styles.kpiLabel}>Charging stations</h3>
                   </span>
                   <span className={styles.headRight}><span className={styles.total}>{stations.total} total</span><DetailBtn label="Open charging stations details" onOpen={() => setDetail('stations')} /></span>
@@ -576,6 +578,7 @@ export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPe
                 <button type="button" className={styles.cardHit} aria-label="Open connectors details" aria-haspopup="dialog" onClick={() => setDetail('connectors')} />
                 <span className={styles.cardHead}>
                   <span className={styles.kpiHead}>
+                    <Cable className={styles.kpiIcon} size={16} strokeWidth={1.75} aria-hidden="true" />
                     <h3 className={styles.kpiLabel}>Connectors</h3>
                   </span>
                   <span className={styles.headRight}><span className={styles.total}>{connectorTotal} total</span><DetailBtn label="Open connectors details" onOpen={() => setDetail('connectors')} /></span>
@@ -598,6 +601,7 @@ export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPe
                 <button type="button" className={styles.cardHit} aria-label="Open connector types details" aria-haspopup="dialog" onClick={() => setDetail('connectors')} />
                 <span className={styles.cardHead}>
                   <span className={styles.kpiHead}>
+                    <Layers className={styles.kpiIcon} size={16} strokeWidth={1.75} aria-hidden="true" />
                     <h3 className={styles.kpiLabel}>Connector types</h3>
                   </span>
                   <span className={styles.headRight}><span className={styles.total}>{connectorTypes.length} types</span><DetailBtn label="Open connector types details" onOpen={() => setDetail('connectors')} /></span>
@@ -617,13 +621,20 @@ export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPe
               <div className={`${styles.tileCard} ${styles.toneSess}`}>
                 <span className={styles.cardHead}>
                   <span className={styles.kpiHead}>
-                    <h3 className={styles.kpiLabel}>Sessions</h3>
+                    <Activity className={styles.kpiIcon} size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <h3 className={styles.kpiLabel}>Sessions now</h3>
                   </span>
                 </span>
                 <Gate onRetry={onRetry} s={slot('sessions')} kind="body" emptyTitle="No data reported">
-                  <ul className={`${styles.statusRows} ${styles.sessRows}`}>
-                    <li><span style={{ background: 'var(--good)' }} />Active session<b className={zv(live.activeSessions)}>{live.activeSessions}</b></li>
-                    <li><span style={{ background: shown.sessionErrors > 0 ? 'var(--bad)' : 'var(--neutral)' }} />Session error<b className={shown.sessionErrors > 0 ? styles.netBad : zv(shown.sessionErrors)}>{shown.sessionErrors}</b></li>
+                  <ul className={styles.sessStats}>
+                    <li>
+                      <b className={zv(live.activeSessions)}>{live.activeSessions}</b>
+                      <span className={styles.sessLabel}><i style={{ background: 'var(--good)' }} />Active session</span>
+                    </li>
+                    <li>
+                      <b className={shown.sessionErrors > 0 ? styles.netBad : zv(shown.sessionErrors)}>{shown.sessionErrors}</b>
+                      <span className={styles.sessLabel}><i style={{ background: shown.sessionErrors > 0 ? 'var(--bad)' : 'var(--neutral)' }} />Session error</span>
+                    </li>
                   </ul>
                 </Gate>
               </div>
