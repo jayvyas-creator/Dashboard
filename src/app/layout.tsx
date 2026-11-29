@@ -12,7 +12,7 @@ const ibmPlexSans = IBM_Plex_Sans({
 
 export const metadata: Metadata = {
   title: 'UX Eves',
-  description: 'UX Eves',
+  description: 'Live status of charging stations, connectors and sessions.',
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

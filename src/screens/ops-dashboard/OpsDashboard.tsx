@@ -2,181 +2,42 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bricolage_Grotesque } from 'next/font/google'
-import type { CSSProperties, ReactNode } from 'react'
-import { ConnectorIcon } from './ConnectorIcon'
+import type { CSSProperties } from 'react'
 import {
-  Activity,
-  BatteryCharging,
   Building2,
-  Cable,
   ChevronDown,
-  ChevronRight,
-  Car,
-  CalendarClock,
   CalendarDays,
-  Clock,
-  Globe,
-  Lock,
-  ChartColumn,
-  CreditCard,
   Download,
-  Landmark,
-  Layers,
-  LayoutDashboard,
-  Plug,
-  Receipt,
-  ScrollText,
-  Settings,
-  SlidersHorizontal,
   TriangleAlert,
-  Users,
-  X,
-  Zap,
 } from 'lucide-react'
-import { PERIOD } from '@/components/dashboard/data'
+import { PERIOD, mapPins } from '@/components/dashboard/data'
 import {
-  Sidebar,
-  SidebarContent,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarHeader,
   SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
   SidebarProvider,
   SidebarTrigger,
 } from '@/components/organisms/Sidebar'
 import dynamic from 'next/dynamic'
 import styles from './OpsDashboard.module.css'
 import { DATA_END, DATA_START, DEFAULT_RANGE, MAX_CUSTOM_DAYS, RANGES, customRange, parseISODate, rangeInsights, scaleRange, spanDays, toISODate } from './ranges'
-import type { Metric, RangeView } from './ranges'
+import type { Metric } from './ranges'
 import { SITES, siteFacts, siteView } from './sites'
+import { Chart, MCOLOR } from './Chart'
+import { Gate } from './parts'
+import type { Detail, FeedStatus, Slot, SlotState } from './parts'
+import { AppSidebar } from './AppSidebar'
+import { SummaryCards } from './SummaryCards'
+import { ErrorsPanel } from './ErrorsPanel'
+import { DetailDrawer } from './DetailDrawer'
 
 const bricolage = Bricolage_Grotesque({ subsets: ['latin'], display: 'swap', variable: '--font-bricolage-local' })
 
-const ACRONYMS = /\b(EV|RFID)\b/
-/** Acronyms render in small caps so they sit at body weight instead of shouting. */
-const navLabel = (label: string) =>
-  label.split(ACRONYMS).map((part, i) => (i % 2 ? <span key={i} className={styles.acronym}>{part}</span> : part))
 
-const NAV = [
-  { label: 'Dashboard', icon: LayoutDashboard, active: true },
-  { label: 'Charging stations', icon: Plug },
-  { label: 'Energy storages', icon: BatteryCharging },
-  { label: 'Sessions', icon: Activity },
-  { label: 'Gridify', icon: Layers },
-  { label: 'Financials', icon: Receipt },
-  { label: 'EV', icon: Car },
-  { label: 'Users', icon: Users },
-  { label: 'RFID cards', icon: CreditCard },
-  { label: 'Assets', icon: Landmark },
-  { label: 'Organizations', icon: Building2 },
-  { label: 'Statistics', icon: ChartColumn },
-  { label: 'Integration settings', icon: Settings },
-  { label: 'Technical settings', icon: SlidersHorizontal },
-  { label: 'Logs', icon: ScrollText },
-]
 
-// Plain-language copy for known error types. The feed only sends the raw type and a time,
-// so the meaning and next step are deliberately general: they never name a cause or station.
-const ERROR_INFO: Record<string, { title: string; label: string; note: string; meaning: string; action: string }> = {
-  OcppStatusNotification: {
-    title: 'Charger fault reported',
-    label: 'charger fault',
-      note: 'Which charger and why is not shown yet',
-    meaning: 'A charger reported a problem. Which charger and why is not shown yet.',
-    action: 'Open Logs to see which charger and why.',
-  },
-}
-const errorInfo = (type: string) => ERROR_INFO[type] ?? {
-  title: 'Unrecognised error',
-  label: 'unrecognised error',
-    note: 'Not described in this dashboard yet',
-  meaning: 'The system reported an error of a type this dashboard does not describe yet.',
-  action: 'Open Logs to see the full details.',
-}
-
-const DETAIL_TITLE = { stations: 'Stations', connectors: 'Connectors', errors: 'Errors' }
-const DETAIL_LINK = { stations: 'Open charging stations', connectors: 'Open charging stations', errors: 'Open logs' }
-
-const MCOLOR: Record<Metric, Record<string, string>> = {
-  fees: { '--m': '#35746e', '--m-soft': '#e6f3f1', '--m-mid': '#aec7c5' },
-  sessions: { '--m': '#684bd8', '--m-soft': '#f0edfb', '--m-mid': '#c3b7ef' },
-  energy: { '--m': '#b55d26', '--m-soft': '#f8efe9', '--m-mid': '#e1bea8' },
-}
 
 const StationMapLive = dynamic(() => import('./StationMapLive'), { ssr: false, loading: () => <div className={styles.mapLoading} aria-hidden /> })
 
-function niceCeil(max: number) {
-  if (!(max > 0)) return 1
-  const step = Math.pow(10, Math.floor(Math.log10(max)))
-  const unit = max / step > 5 ? step * 2 : step
-  return Math.ceil(max / unit) * unit
-}
 
-
-function Chart({ metric, range }: { metric: Metric; range: RangeView }) {
-  const { series, fmt } = range.metrics[metric]
-  const peak = Math.max(...series.map((p) => p.value))
-  // Round gridline steps (1, 2, 2.5, 5 x 10^k) with 3 to 5 intervals, so labels never read 225 or 75.
-  const steps = Array.from({ length: 8 }, (_, k) => [1, 2, 2.5, 5].map((m) => m * Math.pow(10, k))).flat()
-  const step = steps.find((st) => Math.ceil(peak / st) <= 5) ?? niceCeil(peak) / 4
-  const intervals = Math.max(3, Math.ceil(peak / step))
-  const top = step * intervals
-  const ticks = Array.from({ length: intervals + 1 }, (_, i) => Math.round((intervals - i) * step * 100) / 100)
-  const short = (n: number) => (n >= 1000 ? `${n / 1000}K` : String(n))
-  const ins = rangeInsights(range, metric)
-  const n = series.length
-
-  return (
-    <div className={styles.chart} style={MCOLOR[metric] as CSSProperties}>
-      {metric === 'energy' && <span className={styles.yUnit}>kWh</span>}
-      <div className={styles.yAxis}>
-        {ticks.map((t, i) => (
-          <span key={i}>{metric === 'fees' ? '$' : ''}{short(t)}</span>
-        ))}
-      </div>
-      <div className={styles.plot}>
-        <div className={styles.grid}>
-          {ticks.map((_t, i) => (
-            <i key={i} />
-          ))}
-        </div>
-        <div
-          className={`${styles.bars} ${range.dense ? styles.barsDense : ''}`}
-          key={`${range.key}-${metric}`}
-          onMouseEnter={(e) => { const el = e.currentTarget; window.clearTimeout(Number(el.dataset.warmTimer)); el.dataset.warmTimer = String(window.setTimeout(() => { el.dataset.warm = '' }, 250)) }}
-          onMouseLeave={(e) => { const el = e.currentTarget; window.clearTimeout(Number(el.dataset.warmTimer)); delete el.dataset.warm }}
-          style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}
-        >
-          {series.map((p, idx) => {
-            const cls = p.partial ? styles.barPartial : styles.bar
-            return (
-              <div key={p.key} className={`${styles.barCol} ${idx < 2 ? styles.tipStart : idx > n - 3 ? styles.tipEnd : ''} ${p.value / top > 0.7 ? styles.tipIn : ''}`} style={{ '--i': idx } as CSSProperties} tabIndex={0} aria-label={`${p.full}: ${fmt(p.value)}${p.partial ? ' (partial month)' : ''}`}>
-                <div className={styles.barSlot}>
-                  {ins && <i className={styles.avgLine} style={{ bottom: `${(ins.avg / top) * 100}%` }} />}
-                  <div className={cls} style={{ height: `${(p.value / top) * 100}%` }}>
-                    {!range.dense && <span className={styles.barVal}>{fmt(p.value)}</span>}
-                    <span className={styles.barTip} role="tooltip">
-                      <small>{p.full}{p.partial ? ', partial' : ''}</small>
-                      <b>{fmt(p.value)}</b>
-                    </span>
-                  </div>
-                </div>
-                <span className={styles.barLabel}>{(range.dense && n > 24 && p.label.length < 4 && (idx % 2 === 1 || (series[idx - 1]?.label.length ?? 0) >= 4 || (series[idx + 1]?.label.length ?? 0) >= 4)) || (range.unit === 'week' && n > 8 && idx % 2 === 1) ? '' : p.label}</span>
-              </div>
-            )
-          })}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-export type FeedStatus = 'live' | 'stale' | 'loading' | 'error'
-export type Slot = 'stations' | 'connectors' | 'sessions' | 'fees' | 'trend' | 'errors' | 'types'
-type SlotState = 'ok' | 'loading' | 'missing'
+export type { FeedStatus, Slot } from './parts'
 
 export interface OpsDashboardProps {
   onRetry?: () => void
@@ -188,55 +49,6 @@ export interface OpsDashboardProps {
   missing?: Partial<Record<Slot, boolean>>
 }
 
-const zv = (n: number) => (n === 0 ? styles.zv : undefined)
-
-/** Real button that opens a card's drawer. The card itself also opens it on click, for mouse users. */
-function DetailBtn({ label, onOpen }: { label: string; onOpen: () => void }) {
-  return (
-    <button
-      type="button"
-      className={styles.chevBtn}
-      aria-label={label}
-      aria-haspopup="dialog"
-      tabIndex={-1}
-      onClick={(ev) => { ev.stopPropagation(); onOpen() }}
-    >
-      <ChevronRight size={16} strokeWidth={1.9} className={styles.chev} aria-hidden="true" />
-    </button>
-  )
-}
-
-function Gate({ s, kind, children, emptyTitle = 'No data for this period', onRetry }: { s: SlotState; kind: 'kpi' | 'body'; children: ReactNode; emptyTitle?: string; onRetry?: () => void }) {
-  if (s === 'ok') return <>{children}</>
-  if (kind === 'kpi') {
-    return s === 'loading' ? (
-      <>
-        <p className={styles.kpiValue}><span className={styles.skel} style={{ width: 96, height: 34 }} /></p>
-        <div className={styles.kpiFoot}><span className={styles.skel} style={{ width: 140, height: 22 }} /></div>
-      </>
-    ) : (
-      <>
-        <p className={styles.kpiValue}><span className={styles.dash} aria-label="No data">—</span></p>
-        <div className={styles.kpiFoot}><span className={styles.kpiScope}>No data reported</span></div>
-      </>
-    )
-  }
-  return s === 'loading' ? (
-    <div className={styles.bodySkel} aria-busy="true">
-      <span className={styles.sr}>Loading…</span>
-      <span className={styles.skel} style={{ width: '40%', height: 28 }} />
-      <span className={styles.skel} style={{ width: '100%', height: 14 }} />
-      <span className={styles.skel} style={{ width: '85%', height: 14 }} />
-      <span className={styles.skel} style={{ width: '65%', height: 14 }} />
-    </div>
-  ) : (
-    <div className={styles.empty}>
-      <strong>{emptyTitle}</strong>
-      <span>This section will fill in once the feed reports it.</span>
-      <button type="button" className={styles.link} onClick={onRetry ?? (() => window.location.reload())}>{onRetry ? 'Check again' : 'Reload dashboard'}</button>
-    </div>
-  )
-}
 
 export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPeriod }: OpsDashboardProps = {}) {
   const drawerRef = useRef<HTMLElement>(null)
@@ -251,7 +63,7 @@ export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPe
   const pickerRef = useRef<HTMLDivElement>(null)
   const siteRef = useRef<HTMLDivElement>(null)
   const pickerBtnRef = useRef<HTMLButtonElement>(null)
-  const [detail, setDetail] = useState<'stations' | 'connectors' | 'errors' | null>(null)
+  const [detail, setDetail] = useState<Detail | null>(null)
   const [closing, setClosing] = useState(false)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const closeDetail = useCallback(() => {
@@ -360,7 +172,7 @@ export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPe
   const slot = (k: Slot): SlotState => (status === 'loading' ? 'loading' : missing[k] ? 'missing' : 'ok')
   const selectedSet = useMemo(() => new Set(selectedSites), [selectedSites])
   const view = useMemo(() => siteView(selectedSet), [selectedSet])
-  const { stations, connectors, connectorTotal, connectorTypes, live, errors, shown } = view
+  const { stations, connectors, connectorTotal, errors } = view
   const allSites = selectedSites.length === SITES.length
   const siteLabel = allSites ? `All ${SITES.length} sites` : selectedSites.length === 1 ? (SITES.find((x) => x.id === selectedSites[0])?.name ?? '1 site') : `${selectedSites.length} of ${SITES.length} sites`
   const visibleSites = SITES.filter((x) => x.name.toLowerCase().includes(siteQuery.trim().toLowerCase()))
@@ -412,51 +224,11 @@ export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPe
   return (
     <div className={`${styles.page} ${bricolage.variable}`}>
       <SidebarProvider className={styles.frame}>
-        <Sidebar collapsible="icon">
-          <SidebarHeader>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton size="lg" tooltip="EVES" asChild>
-                  <a href="#" onClick={(e) => e.preventDefault()} aria-label="EVES home">
-                    <span className={styles.brandMark}>
-                      <Zap size={16} strokeWidth={2.4} />
-                    </span>
-                    <span className={styles.brandName}>EVES</span>
-                  </a>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarHeader>
-          <SidebarContent>
-            <SidebarGroup>
-              <SidebarGroupContent>
-                <SidebarMenu aria-label="Primary">
-                  {NAV.map(({ label, icon: Icon, active }) => (
-                    <SidebarMenuItem key={label}>
-                      {active ? (
-                        <SidebarMenuButton isActive tooltip={label} asChild>
-                          <a href="#" onClick={(e) => e.preventDefault()} aria-current="page">
-                            <Icon size={16} strokeWidth={1.8} />
-                            <span>{navLabel(label)}</span>
-                          </a>
-                        </SidebarMenuButton>
-                      ) : (
-                        <SidebarMenuButton className={styles.navSoon} tooltip={`${label}, coming soon`} aria-disabled="true" tabIndex={-1}>
-                          <Icon size={16} strokeWidth={1.8} />
-                          <span>{navLabel(label)}</span>
-                        </SidebarMenuButton>
-                      )}
-                    </SidebarMenuItem>
-                  ))}
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          </SidebarContent>
-        </Sidebar>
+        <AppSidebar />
 
         <SidebarInset className={styles.mainCol}>
           <header className={styles.topbar}>
-            <SidebarTrigger />
+            <SidebarTrigger className={styles.navToggle} />
             <span className={styles.topDivider} />
             <nav aria-label="Breadcrumb">
               <ol className={styles.crumbs}>
@@ -532,114 +304,7 @@ export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPe
           )}
 
           {/* Zone 1: what is happening now. Never affected by the period. */}
-          <section className={styles.zone} aria-label="Right now">
-            <div className={styles.rowNow}>
-              <div className={`${styles.tileCard} ${styles.clickable} ${styles.toneStations}`}>
-                <button type="button" className={styles.cardHit} aria-label="Open charging stations details" aria-haspopup="dialog" onClick={() => setDetail('stations')} />
-                <span className={styles.cardHead}>
-                  <span className={styles.kpiHead}>
-                    <Plug className={styles.kpiIcon} size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <h3 className={styles.kpiLabel}>Charging stations</h3>
-                  </span>
-                  <span className={styles.headRight}><span className={styles.total}>{stations.total} total</span><DetailBtn label="Open charging stations details" onOpen={() => setDetail('stations')} /></span>
-                </span>
-                <Gate onRetry={onRetry} s={slot('stations')} kind="body">
-                  <p className={styles.netHero}>
-                    <b className={stations.communication.offline > 0 ? styles.netBad : undefined}>{stations.communication.offline}</b>
-                    <span>of {stations.total} stations offline<small>{offlinePct}%</small></span>
-                  </p>
-                  <div className={styles.stack} role="img" aria-label={`${stations.communication.online} online, ${stations.communication.offline} offline`}>
-                    <i style={{ width: `${onlinePct}%`, background: 'var(--good)' }} />
-                    <i style={{ width: `${100 - onlinePct}%`, background: 'var(--offline)' }} />
-                  </div>
-                  <ul className={styles.legend}>
-                    <li><span className={styles.dotOn} />Online<b>{stations.communication.online}</b></li>
-                    <li><span className={styles.dotOff} />Offline<b>{stations.communication.offline}</b></li>
-                  </ul>
-                  <div className={styles.cols}>
-                    <div>
-                      <span className={styles.grpLabel}>Category</span>
-                      <ul className={styles.pairs1}>
-                        <li><span className={styles.lblIcon}><Globe size={13} />Public</span><b className={zv(stations.category.public)}>{stations.category.public}</b></li>
-                        <li><span className={styles.lblIcon}><Lock size={13} />Private</span><b className={zv(stations.category.private)}>{stations.category.private}</b></li>
-                      </ul>
-                    </div>
-                    <div>
-                      <span className={styles.grpLabel}>New chargers</span>
-                      <ul className={styles.pairs1}>
-                        <li><span className={styles.lblIcon}><Clock size={13} />Pending</span><b className={zv(stations.newCharger.pending)}>{stations.newCharger.pending}</b></li>
-                        <li><span className={styles.lblIcon}><CalendarClock size={13} />Coming soon</span><b className={zv(shown.comingSoon)}>{shown.comingSoon}</b></li>
-                      </ul>
-                    </div>
-                  </div>
-                </Gate>
-              </div>
-              <div className={`${styles.tileCard} ${styles.clickable} ${styles.toneConn}`}>
-                <button type="button" className={styles.cardHit} aria-label="Open connectors details" aria-haspopup="dialog" onClick={() => setDetail('connectors')} />
-                <span className={styles.cardHead}>
-                  <span className={styles.kpiHead}>
-                    <Cable className={styles.kpiIcon} size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <h3 className={styles.kpiLabel}>Connectors</h3>
-                  </span>
-                  <span className={styles.headRight}><span className={styles.total}>{connectorTotal} total</span><DetailBtn label="Open connectors details" onOpen={() => setDetail('connectors')} /></span>
-                </span>
-                <Gate onRetry={onRetry} s={slot('connectors')} kind="body">
-                  <div className={styles.stack} role="img" aria-label="Connectors by status">
-                    <i style={{ width: `${availPct}%`, background: 'var(--good)' }} />
-                    <i style={{ width: `${connectorTotal ? (connectors.unavailable / connectorTotal) * 100 : 0}%`, background: 'var(--neutral)' }} />
-                  </div>
-                  <ul className={styles.statusRows}>
-                    <li><span style={{ background: 'var(--good)' }} />Available<b className={zv(connectors.available)}>{connectors.available}</b></li>
-                    <li><span style={{ background: 'var(--neutral)' }} />Unavailable<b className={zv(connectors.unavailable)}>{connectors.unavailable}</b></li>
-                    <li><span className={styles.hollow} />Occupied<b className={zv(shown.occupied)}>{shown.occupied}</b></li>
-                    <li><span className={styles.hollow} />Reserved<b className={zv(shown.reserved)}>{shown.reserved}</b></li>
-                    <li><span style={{ background: 'var(--bad)' }} />Faulted<b className={zv(shown.faulted)}>{shown.faulted}</b></li>
-                  </ul>
-                </Gate>
-              </div>
-              <div className={`${styles.tileCard} ${styles.clickable} ${styles.toneType}`}>
-                <button type="button" className={styles.cardHit} aria-label="Open connector types details" aria-haspopup="dialog" onClick={() => setDetail('connectors')} />
-                <span className={styles.cardHead}>
-                  <span className={styles.kpiHead}>
-                    <Layers className={styles.kpiIcon} size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <h3 className={styles.kpiLabel}>Connector types</h3>
-                  </span>
-                  <span className={styles.headRight}><span className={styles.total}>{connectorTypes.length} types</span><DetailBtn label="Open connector types details" onOpen={() => setDetail('connectors')} /></span>
-                </span>
-                <Gate onRetry={onRetry} s={slot('types')} kind="body">
-                  <ul className={styles.typeRows}>
-                    {[...connectorTypes].sort((a, b) => b.count - a.count).map((x) => (
-                      <li key={x.name}>
-                        <span className={styles.typeName}><ConnectorIcon type={x.name} />{x.name}</span>
-                        <i><em style={{ width: `${Math.max(3, (x.count / Math.max(...connectorTypes.map((y) => y.count), 1)) * 100)}%` }} /></i>
-                        <b>{x.count}</b>
-                      </li>
-                    ))}
-                  </ul>
-                </Gate>
-              </div>
-              <div className={`${styles.tileCard} ${styles.toneSess}`}>
-                <span className={styles.cardHead}>
-                  <span className={styles.kpiHead}>
-                    <Activity className={styles.kpiIcon} size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <h3 className={styles.kpiLabel}>Sessions now</h3>
-                  </span>
-                </span>
-                <Gate onRetry={onRetry} s={slot('sessions')} kind="body" emptyTitle="No data reported">
-                  <ul className={styles.sessStats}>
-                    <li>
-                      <b className={zv(live.activeSessions)}>{live.activeSessions}</b>
-                      <span className={styles.sessLabel}><i style={{ background: 'var(--good)' }} />Active session</span>
-                    </li>
-                    <li>
-                      <b className={shown.sessionErrors > 0 ? styles.netBad : zv(shown.sessionErrors)}>{shown.sessionErrors}</b>
-                      <span className={styles.sessLabel}><i style={{ background: shown.sessionErrors > 0 ? 'var(--bad)' : 'var(--neutral)' }} />Session error</span>
-                    </li>
-                  </ul>
-                </Gate>
-              </div>
-            </div>
-          </section>
+          <SummaryCards view={view} slot={slot} onRetry={onRetry} onOpen={setDetail} onlinePct={onlinePct} offlinePct={offlinePct} availPct={availPct} />
 
           {/* Zone 2: how are we doing. The period switcher lives here only. */}
           <section className={styles.zone} aria-labelledby="perf-h">
@@ -763,6 +428,7 @@ export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPe
             <div className={styles.zoneHead}>
               <div className={styles.zoneTitleGroup}>
                 <h2 id="map-h" className={styles.zoneTitle}>Station map</h2>
+                <span className={styles.zoneSub}>Showing {mapPins.length} of {stations.total} stations</span>
               </div>
             </div>
             <div className={styles.mapCard}>
@@ -773,132 +439,13 @@ export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPe
               </ul>
             </div>
           </section>
-          <section className={styles.zone} aria-labelledby="err-h">
-            <div className={styles.zoneHead}>
-              <div className={styles.zoneTitleGroup}>
-                <h2 id="err-h" className={styles.zoneTitle}>Errors</h2>
-                <button type="button" className={styles.link} onClick={() => setDetail('errors')} aria-haspopup="dialog">View all errors</button>
-              </div>
-            </div>
-        <div className={`${styles.tileCard} ${styles.clickable} ${styles.errCard}`}>
-                <button type="button" className={styles.cardHit} aria-label="Open errors details" aria-haspopup="dialog" onClick={() => setDetail('errors')} />
-          <Gate onRetry={onRetry} s={slot('errors')} kind="body">
-            {errors.length === 0 && <p className={styles.inlineNote}>No errors reported. All clear.</p>}
-            {errors.length > 0 && (
-              <div className={styles.errFeed}>
-                <ul className={styles.errList}>
-                  {errors.slice(0, 3).map((x) => (
-                    <li key={x.id}>
-                      <i className={styles.errIcon} aria-hidden><TriangleAlert size={16} /></i>
-                      <div className={styles.errRowText}>
-                        <span className={styles.errRowTitle}>{errorInfo(x.type).title}</span>
-                        <time dateTime={x.iso}>{x.relative}</time>
-                      </div>
-                      <button type="button" className={styles.errAction} onClick={() => setDetail('errors')} aria-haspopup="dialog">
-                        View details
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </Gate>
-        </div>
-          </section>
+          <ErrorsPanel errors={errors} state={slot('errors')} onRetry={onRetry} onOpen={setDetail} />
           </div>
         </div>
         </SidebarInset>
       </SidebarProvider>
 
-      {detail && (
-        <>
-          <div className={styles.scrim} data-closing={closing || undefined} onClick={closeDetail} />
-          <aside ref={drawerRef} className={styles.drawer} data-closing={closing || undefined} role="dialog" aria-modal="true" aria-label={DETAIL_TITLE[detail]}>
-            <header className={styles.drawerHead}>
-              <h2 className={styles.drawerTitle}>{DETAIL_TITLE[detail]}</h2>
-              <button type="button" className={styles.iconBtn}  onClick={closeDetail} aria-label="Close details" autoFocus>
-                <X size={16} strokeWidth={1.8} />
-              </button>
-            </header>
-            <div className={styles.drawerBody}>
-              {detail === 'stations' && (
-                <Gate onRetry={onRetry} s={slot('stations')} kind="body">
-                  <p className={styles.heroValue}>{stations.communication.offline}<small> of {stations.total} offline ({offlinePct}%)</small></p>
-                  <div className={styles.split}>
-                    <i style={{ width: `${onlinePct}%` }} className={styles.splitOn} />
-                    <i style={{ width: `${100 - onlinePct}%` }} className={styles.splitOff} />
-                  </div>
-                  <ul className={styles.legend}>
-                    <li><span className={styles.dotOn} />Online<b>{stations.communication.online}</b></li>
-                    <li><span className={styles.dotOff} />Offline<b>{stations.communication.offline}</b></li>
-                  </ul>
-                  <h4 className={styles.subHead}>By category</h4>
-                  <ul className={styles.types}>
-                    <li><span className={styles.typeName}>Public</span><b>{stations.category.public}</b></li>
-                    <li><span className={styles.typeName}>Private</span><b>{stations.category.private}</b></li>
-                  </ul>
-                  <h4 className={styles.subHead}>New charger status</h4>
-                  <ul className={styles.types}>
-                    <li><span className={styles.typeName}>Pending setup</span><b>{stations.newCharger.pending}</b></li>
-                    <li><span className={styles.typeName}>Coming soon</span><b>{shown.comingSoon}</b></li>
-                  </ul>
-                </Gate>
-              )}
-              {detail === 'connectors' && (
-                <Gate onRetry={onRetry} s={slot('connectors')} kind="body">
-                  <p className={styles.heroValue}>{connectors.available}<small> of {connectorTotal} available</small></p>
-                  <div className={styles.split}>
-                    <i style={{ width: `${availPct}%` }} className={styles.splitAvail} />
-                    <i style={{ width: `${100 - availPct}%` }} className={styles.splitNone} />
-                  </div>
-                  <ul className={styles.legend}>
-                    <li><span className={styles.dotAvail} />Available<b>{connectors.available}</b></li>
-                    <li><span className={styles.dotNone} />Unavailable<b>{connectors.unavailable}</b></li>
-                    <li><span className={styles.dotNone} />Occupied<b>{shown.occupied}</b></li>
-                    <li><span className={styles.dotNone} />Reserved<b>{shown.reserved}</b></li>
-                    <li><span className={styles.dotNone} />Faulted<b>{shown.faulted}</b></li>
-                  </ul>
-                  <p className={styles.inlineNote}>{live.activeSessions} active, {shown.sessionErrors} session errors</p>
-                  <h4 className={styles.subHead}>By type</h4>
-                  <Gate onRetry={onRetry} s={slot('types')} kind="body">
-                    <ul className={styles.types}>
-                      {[...connectorTypes].sort((a, b) => b.count - a.count).map((x) => (
-                        <li key={x.name}><span className={styles.typeName}><ConnectorIcon type={x.name} size={14} /> {x.name}</span><b>{x.count}</b></li>
-                      ))}
-                    </ul>
-                  </Gate>
-                </Gate>
-              )}
-              {detail === 'errors' && (
-                <Gate onRetry={onRetry} s={slot('errors')} kind="body">
-                  <p className={styles.heroValue}>{errors.length}<small> recent {errors.length === 1 ? 'error' : 'errors'}</small></p>
-                  {errors.length === 0 ? (
-                    <p className={styles.inlineNote}>No errors reported. All clear.</p>
-                  ) : (
-                    <>
-                    <dl className={styles.errExplain}>
-                      <div><dt>What it means</dt><dd>{errorInfo(errors[0]?.type ?? "").meaning}</dd></div>
-                      <div><dt>What to do</dt><dd>{errorInfo(errors[0]?.type ?? "").action}</dd></div>
-                    </dl>
-                    <ul className={styles.types}>
-                      {errors.map((x) => (
-                        <li key={x.id}>
-                          <span className={styles.typeName}>{errorInfo(x.type).title}<small className={styles.errRaw}>{x.type}</small></span>
-                          <time dateTime={x.iso}>{x.relative}</time>
-                        </li>
-                      ))}
-                    </ul>
-                    </>
-                  )}
-                </Gate>
-              )}
-            </div>
-            <footer className={styles.drawerFoot}>
-              <a href="#" onClick={(e) => e.preventDefault()} className={styles.link}>{DETAIL_LINK[detail]}</a>
-            </footer>
-          </aside>
-        </>
-      )}
+      <DetailDrawer detail={detail} closing={closing} onClose={closeDetail} drawerRef={drawerRef} view={view} slot={slot} onRetry={onRetry} onlinePct={onlinePct} offlinePct={offlinePct} availPct={availPct} />
     </div>
   )
 }
