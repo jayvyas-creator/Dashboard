@@ -507,7 +507,6 @@ export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPe
                       ))}
                       {visibleSites.length === 0 && <li className={styles.siteHint}>No sites match “{siteQuery}”.</li>}
                     </ul>
-                    <p className={styles.siteHint}>Numbers show stations per site. Site breakdowns are sample data until the feed reports sites. At least one site stays selected.</p>
                   </div>
                 )}
               </div>
@@ -623,7 +622,7 @@ export function OpsDashboard({ status = 'live', missing = {}, onRetry, initialPe
                 </span>
                 <Gate onRetry={onRetry} s={slot('sessions')} kind="body" emptyTitle="No data reported">
                   <ul className={`${styles.statusRows} ${styles.sessRows}`}>
-                    <li><span style={{ background: 'var(--accent)' }} />Active session<b className={zv(live.activeSessions)}>{live.activeSessions}</b></li>
+                    <li><span style={{ background: 'var(--good)' }} />Active session<b className={zv(live.activeSessions)}>{live.activeSessions}</b></li>
                     <li><span style={{ background: shown.sessionErrors > 0 ? 'var(--bad)' : 'var(--neutral)' }} />Session error<b className={shown.sessionErrors > 0 ? styles.netBad : zv(shown.sessionErrors)}>{shown.sessionErrors}</b></li>
                   </ul>
                 </Gate>
